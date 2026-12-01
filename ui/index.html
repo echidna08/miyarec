@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>miyaRec</title>
+<style>
+/* ============================================================
+   miyaRec — Raycast 레시피 (Modern Tool)
+   바탕 #0F0F11, 1px 헤어라인, 유리 카드, 키캡 칩.
+   색 규칙: 빨강 = 녹화 중, 주황 = 일시정지, 초록 = 소리 입력 레벨. 그 외는 무채색.
+   ============================================================ */
+:root {
+  --bg: #0f0f11;
+  --glass: rgba(255,255,255,0.035);
+  --s1: rgba(255,255,255,0.05);
+  --s2: rgba(255,255,255,0.08);
+  --s3: rgba(255,255,255,0.12);
+  --line: rgba(255,255,255,0.08);
+  --line-2: rgba(255,255,255,0.14);
+  --text: #ffffff;
+  --sub: #b0b3b8;
+  --muted: #8b8e95;
+  --dim: #55585e;
+  --red: #ff6363;
+  --red-h: #ff7a7a;
+  --amber: #ffb547;
+  --green: #4ade80;
+  --r-s: 8px; --r-m: 12px; --r-l: 16px; --r-xl: 20px;
+  --ease: cubic-bezier(.2,.8,.2,1);
+  --spring: cubic-bezier(.34,1.4,.64,1);
+  --mono: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }  /* display:flex 등이 hidden 속성을 덮어쓰지 않게 */
+html, body { background: var(--bg); overflow: hidden; }
+body {
+  font: 500 14px/1.45 "Pretendard", "Pretendard Variable", "Malgun Gothic", "Segoe UI", sans-serif;
+  color: var(--text); letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased; user-select: none; cursor: default;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; letter-spacing: inherit; }
+button:focus-visible, [tabindex]:focus-visible { outline: 2px solid rgba(255,255,255,0.5); outline-offset: 2px; }
+svg { display: block; flex: none; }
+.ico { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.ico.s { width: 16px; height: 16px; }
+.ico.xs { width: 14px; height: 14px; }
+
+/* 상태에 따라 색이 바뀌는 은은한 배경광 (대기 = 무채, 녹화 = 빨강, 일시정지 = 주황) */
+.glow { position: fixed; inset: -160px -80px auto; height: 480px; pointer-events: none; z-index: 0;
+  background: radial-gradient(closest-side, rgba(255,255,255,0.05), transparent); transition: background .8s var(--ease); }
+body.recording .glow { background: radial-gradient(closest-side, rgba(255,99,99,0.22), transparent); }
+body.paused .glow { background: radial-gradient(closest-side, rgba(255,181,71,0.16), transparent); }
+
+#app { position: relative; z-index: 1; padding: 16px 20px 0; }
+
+/* ---------------------------------------------------------------- 머리 */
+header { display: flex; align-items: center; height: 32px; margin-bottom: 8px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 14px; color: var(--sub); }
+/* 고양이 로고: 대기 = 회색, 녹화 = 빨강, 일시정지 = 주황 */
+.mark { width: 24px; height: 24px; display: grid; place-items: center; }
+.cat { width: 24px; height: 24px; }
+.cat .ear, .cat .head { fill: #c8cace; transition: fill .3s; }
+.cat .eye { fill: #0f0f11; }
+body.recording .cat .ear, body.recording .cat .head { fill: var(--red); }
+body.paused .cat .ear, body.paused .cat .head { fill: var(--amber); }
+.spacer { flex: 1; }
+.icon-btn { width: 32px; height: 32px; border-radius: var(--r-s); display: grid; place-items: center; color: var(--sub);
+  transition: background .15s, color .15s; }
+.icon-btn:hover { background: var(--s2); color: var(--text); }
+
+/* ---------------------------------------------------------------- 유리 카드 */
+.card { background: var(--glass); border: 1px solid var(--line); border-radius: var(--r-l);
+  box-shadow: 0 16px 40px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.04);
+  backdrop-filter: blur(24px); }
+
+/* 대상 선택 (세그먼트) */
+.targets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0; margin: 12px 12px 0; }
+.tab { padding: 6px 6px 8px; border-radius: 12px; display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+  border: 1px solid var(--line); background: rgba(255,255,255,0.02);
+  color: var(--muted); font-weight: 600; transition: background .15s, color .15s, opacity .2s; }
+.tab:hover { color: var(--text); background: var(--s1); }
+.tab.on { color: var(--text); background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.18); }
+/* 실시간 미리보기: 무엇이 녹화될지 눈으로 확인 */
+.pv { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #141417;
+  border: 1px solid var(--line); display: grid; place-items: center; }
+.pv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .55; transition: opacity .2s; }
+.pv img:not([src]), .pv img[src=""] { display: none; }
+.tab:hover .pv img, .tab.on .pv img { opacity: 1; }
+.pv .ph { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.pv .ph::before { content: "+"; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  font: 500 16px/1 "Pretendard", sans-serif; color: var(--sub); background: var(--s2); }
+.tab:has(.pv img:not([src])) { border-style: dashed; border-color: var(--line-2); background: transparent; }
+.tab:has(.pv img:not([src])):hover { background: var(--s1); }
+.tab:has(.pv img:not([src])) .pv { border: 0; background: transparent; flex: 1; aspect-ratio: auto; }
+.tab:has(.pv img:not([src])) .tl { display: none; }
+.pv img[src]:not([src=""]) + .ph { display: none; }
+.tab.on .pv { border-color: rgba(255,255,255,0.28); }
+.pv .live { position: absolute; left: 6px; top: 6px; display: none; align-items: center; gap: 4px; height: 18px; padding: 0 6px;
+  border-radius: 5px; background: rgba(15,15,17,0.8); color: #fff; font: 700 10px/1 var(--mono); letter-spacing: .04em; }
+.pv .live i { width: 6px; height: 6px; border-radius: 50%; background: var(--red); animation: blink 1.2s steps(1) infinite; }
+body.recording .tab.on .pv { border-color: rgba(255,99,99,0.75); box-shadow: 0 0 0 1px rgba(255,99,99,0.35); }
+body.paused .tab.on .pv { border-color: rgba(255,181,71,0.7); }
+body.recording .tab.on .live, body.paused .tab.on .live { display: inline-flex; }
+body.paused .tab.on .live i { background: var(--amber); animation: none; }
+.tl { display: flex; align-items: center; gap: 7px; padding: 0 4px; font-size: 13px; }
+body.busy .tab:not(.on) { opacity: .5; cursor: not-allowed; }
+body.busy .tab:not(.on):hover { background: none; color: var(--muted); }
+body.busy .tab.on { pointer-events: none; }
+
+.sub { height: 40px; margin: 0 20px; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.sub .lbl { margin-right: 4px; }
+.mchip { min-width: 30px; height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line);
+  color: var(--sub); font-weight: 600; font-size: 13px; transition: all .15s; }
+.mchip:hover { background: var(--s1); color: var(--text); }
+.mchip.on { background: var(--s3); border-color: var(--line-2); color: var(--text); }
+.ghost { height: 28px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--line); background: var(--s1);
+  color: var(--text); font-size: 13px; font-weight: 600; transition: background .15s; white-space: nowrap; }
+.ghost:hover { background: var(--s2); }
+.sub .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub .warn { color: var(--amber); }
+
+.hr { height: 1px; background: var(--line); margin: 0 20px; }
+
+/* 무대: 대기 = 녹화할 대상, 녹화 중 = 타이머 (같은 자리) */
+.stage { display: flex; align-items: center; padding: 0 20px 16px; gap: 16px; }
+.stage .left { flex: 1; min-width: 0; }
+.pill { display: inline-flex; align-items: center; gap: 7px; height: 24px; padding: 0 10px 0 9px; border-radius: 12px;
+  font-size: 12px; font-weight: 600; background: var(--s1); color: var(--sub); border: 1px solid var(--line); }
+.pill { display: none; }
+body.starting .pill, body.saving .pill { display: inline-flex; position: absolute; margin-top: -30px; }
+.stage .left { position: relative; }
+.pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.pill.rec { background: rgba(255,99,99,0.12); border-color: rgba(255,99,99,0.25); color: var(--red); }
+.pill.rec i { background: var(--red); animation: blink 1.2s steps(1) infinite; }
+.pill.paused { background: rgba(255,181,71,0.12); border-color: rgba(255,181,71,0.25); color: var(--amber); }
+.pill.paused i { background: var(--amber); }
+.pill.saving i { background: var(--sub); animation: blink .8s steps(1) infinite; }
+@keyframes blink { 50% { opacity: .25; } }
+
+.big { height: 60px; display: flex; align-items: center; margin-top: 8px; }
+.headline { font-size: 34px; font-weight: 700; letter-spacing: -0.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.timer { font-size: 50px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1; }
+body.paused .timer { color: var(--amber); }
+body.saving .timer { color: var(--sub); }
+
+.spec { display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-top: 6px; padding: 0 8px 0 10px;
+  margin-left: -1px; border-radius: var(--r-s); border: 1px solid var(--line); color: var(--sub); font-size: 13px;
+  transition: background .15s, border-color .15s; }
+.spec:hover { background: var(--s1); border-color: var(--line-2); color: var(--text); }
+.spec .sep { color: var(--dim); }
+body.busy .spec { border-color: transparent; padding-left: 0; pointer-events: none; }
+body.busy .spec .chev { display: none; }
+.spec .size { color: var(--text); font-variant-numeric: tabular-nums; }
+
+.controls { display: flex; align-items: center; gap: 10px; }
+.round { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--text);
+  background: var(--s1); border: 1px solid var(--line-2); transition: background .15s, transform .2s var(--spring), opacity .2s; }
+.round:hover { background: var(--s2); transform: translateY(-1px); }
+body.paused #pauseBtn { background: rgba(255,181,71,.16); color: var(--amber); border-color: rgba(255,181,71,.35); }
+body.paused #pauseBtn:hover { background: rgba(255,181,71,.24); }
+#pauseBtn { margin-right: 6px; }
+.round:disabled { opacity: 0; visibility: hidden; transform: scale(.85); }
+#pauseBtn { transition: opacity .18s var(--ease), transform .25s var(--spring), visibility .18s, background .15s; }
+.rec-btn { width: 68px; height: 68px; border-radius: 50%; background: var(--red); display: grid; place-items: center;
+  margin-left: 6px; box-shadow: 0 6px 18px rgba(255,99,99,0.18), inset 0 1px 0 rgba(255,255,255,0.25);
+  transition: background .15s, transform .2s var(--spring), box-shadow .3s; }
+.rec-btn:hover { background: var(--red-h); transform: scale(1.04); }
+.rec-btn:active { transform: scale(.97); }
+.rec-btn .dot { width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: all .25s var(--spring); }
+body.busy .rec-btn .dot { width: 20px; height: 20px; border-radius: 5px; }
+body.recording .rec-btn { animation: pulse 2s var(--ease) infinite; }
+@keyframes pulse { 0%,100% { box-shadow: 0 6px 20px rgba(255,99,99,0.25), 0 0 0 0 rgba(255,99,99,0.35); }
+                   60% { box-shadow: 0 6px 20px rgba(255,99,99,0.25), 0 0 0 10px rgba(255,99,99,0); } }
+body.saving .rec-btn { opacity: .55; pointer-events: none; }
+body.starting .rec-btn { pointer-events: none; cursor: progress; }
+body.starting .rec-btn .dot { width: 22px; height: 22px; border-radius: 50%; background: none;
+  border: 2.5px solid rgba(255,255,255,0.35); border-top-color: #fff; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+body.starting .pill i { background: var(--red); animation: blink .5s steps(1) infinite; }
+
+/* 소리·커서 칩 */
+.chips { display: flex; gap: 8px; padding: 0 20px 20px; }
+.chip { position: relative; height: 32px; padding: 0 12px 0 10px; border-radius: 16px; display: inline-flex; align-items: center; gap: 7px;
+  font-size: 13px; font-weight: 600; overflow: hidden; transition: background .15s, color .15s, border-color .15s, opacity .2s; }
+.chip.on { background: var(--s3); color: var(--text); border: 1px solid var(--line-2); }
+.chip.off { color: var(--sub); border: 1px solid var(--line-2); }
+.chip:hover { background: var(--s2); }
+.chip.on:hover { background: rgba(255,255,255,0.15); }
+body.busy .chip { pointer-events: none; opacity: .8; }
+.chip .lk { display: none; color: var(--muted); margin-left: -2px; }
+body.busy .chip .lk { display: block; }
+.chip .lvl { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--green); transition: width .15s linear; }
+body.busy .chip.on.live { opacity: 1; }
+
+/* ---------------------------------------------------------------- 최근 녹화 */
+.sec { display: flex; align-items: center; height: 32px; margin: 24px 4px 8px; }
+.sec h2 { font-size: 13px; font-weight: 600; color: var(--sub); }
+.link { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 7px;
+  color: var(--muted); font-size: 13px; font-weight: 600; transition: background .15s, color .15s; }
+.link:hover { background: var(--s1); color: var(--text); }
+.list { display: flex; flex-direction: column; gap: 6px; }
+.row { height: 56px; border-radius: var(--r-m); display: flex; align-items: center; gap: 12px; padding: 0 10px 0 8px;
+  border: 1px solid transparent; transition: background .15s, border-color .15s; }
+.row:hover { background: var(--s1); border-color: var(--line); }
+.row.new { background: var(--s2); border-color: var(--line-2); }
+.thumb { position: relative; width: 72px; height: 40px; border-radius: 7px; background: #1e1e22 center/cover no-repeat;
+  border: 1px solid var(--line); flex: none; }
+.thumb .badge { position: absolute; left: 4px; bottom: 4px; width: 16px; height: 16px; border-radius: 4px;
+  background: rgba(10,10,12,0.8); display: grid; place-items: center; color: #fff; }
+.row .t { flex: 1; min-width: 0; }
+.row .t b { display: block; font-weight: 600; font-size: 14px; }
+.row .meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row .acts { display: none; gap: 2px; }
+.row:hover .acts { display: flex; }
+.row:hover .meta { display: none; }
+.tag { font-size: 11px; font-weight: 700; color: var(--green); background: rgba(74,222,128,0.12); border-radius: 6px; padding: 2px 6px; margin-left: 8px; }
+.empty { height: 76px; border-radius: var(--r-m); border: 0; background: rgba(255,255,255,0.02); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 2px; color: var(--muted); font-size: 13px; }
+.empty b { color: var(--sub); font-weight: 600; }
+.empty.quiet { border-color: var(--line); }
+.empty.quiet b { color: var(--muted); }
+
+/* ---------------------------------------------------------------- 액션 바 (Raycast 하단) */
+.actionbar { margin: 20px -20px 0; height: 44px; padding: 0 12px 0 20px; display: flex; align-items: center; gap: 4px;
+  border-top: 1px solid var(--line); background: rgba(255,255,255,0.025); }
+.actionbar .status { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.actionbar .status.warn { color: var(--amber); }
+.actionbar .status.error { color: var(--red); }
+.act { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px 0 10px; border-radius: 7px;
+  font-size: 13px; font-weight: 600; color: var(--sub); transition: background .15s, color .15s; }
+.act:hover { background: var(--s2); color: var(--text); }
+.act.primary { color: var(--text); }
+.vsep { width: 1px; height: 16px; background: var(--line-2); margin: 0 4px; }
+.keys { display: inline-flex; gap: 3px; }
+.keys.bad kbd { border-color: rgba(255,181,71,.6); color: var(--amber); background: rgba(255,181,71,.10); }
+/* 업데이트 알림 띠 (초록 = 좋은 소식) */
+.updband { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; padding: 10px 10px 10px 14px; border-radius: var(--r-m);
+  background: rgba(74,222,128,.08); border: 1px solid rgba(74,222,128,.25); color: var(--green); animation: drop .35s var(--spring); }
+.updband .ut { flex: 1; min-width: 0; }
+.updband b { display: block; font-size: 13px; color: var(--text); }
+.updband span { display: block; font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.updband button { height: 30px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.updband .later { color: var(--muted); } .updband .later:hover { color: var(--text); background: var(--s1); }
+.updband .go { background: var(--green); color: #0b1a10; } .updband .go:hover { filter: brightness(1.08); }
+@keyframes drop { from { opacity: 0; transform: translateY(-6px); } }
+.warnband { margin: 16px -20px -20px; height: 40px; padding: 0 12px 0 20px; display: flex; align-items: center; gap: 10px;
+  background: rgba(255,181,71,.08); border-top: 1px solid rgba(255,181,71,.22); color: var(--amber); font-size: 12px; font-weight: 600; }
+.warnband span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.warnband button { height: 26px; padding: 0 10px; border-radius: 6px; background: rgba(255,181,71,.16); color: var(--amber); font-size: 12px; font-weight: 700; }
+.warnband button:hover { background: rgba(255,181,71,.26); }
+.warnband + .actionbar { margin-top: 20px; }
+kbd { font: 600 11px/1 var(--mono); min-width: 20px; height: 20px; padding: 0 5px; display: inline-grid; place-items: center;
+  border-radius: 5px; background: var(--s2); border: 1px solid var(--line-2); color: var(--sub); box-shadow: 0 1px 0 rgba(0,0,0,.4); }
+
+/* ---------------------------------------------------------------- 모달 공통 */
+.scrim { position: fixed; inset: 0; z-index: 10; background: rgba(8,8,10,0.55); backdrop-filter: blur(6px);
+  display: flex; justify-content: center; align-items: flex-start; padding-top: 28px;
+  opacity: 0; pointer-events: none; transition: opacity .18s var(--ease); }
+.scrim.open { opacity: 1; pointer-events: auto; }
+.sheet { width: calc(100% - 32px); background: #161619; border: 1px solid var(--line-2); border-radius: var(--r-xl);
+  box-shadow: 0 24px 60px rgba(0,0,0,0.6); overflow: hidden; transform: translateY(8px) scale(.98);
+  transition: transform .28s var(--spring); }
+.scrim.open .sheet { transform: none; }
+
+/* 창 선택 (커맨드 팔레트) */
+.search { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 18px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.search input { flex: 1; height: 100%; background: none; border: 0; outline: 0; color: var(--text);
+  font: 500 16px "Pretendard", "Malgun Gothic", sans-serif; letter-spacing: -0.01em; }
+.search input::placeholder { color: var(--dim); }
+.plist { max-height: 352px; overflow-y: auto; padding: 8px; }
+.plist::-webkit-scrollbar { width: 10px; } .plist::-webkit-scrollbar-thumb { background: var(--s2); border-radius: 5px; border: 3px solid #161619; }
+.pgroup { font-size: 12px; font-weight: 600; color: var(--muted); padding: 6px 10px 6px; }
+.pitem { height: 44px; border-radius: 10px; display: flex; align-items: center; gap: 12px; padding: 0 10px; }
+.pitem.sel { background: var(--s2); }
+.pitem .pi { width: 20px; height: 20px; border-radius: 5px; flex: none; display: grid; place-items: center; font-size: 11px; font-weight: 700;
+  background: var(--s3); color: var(--sub); }
+.pitem .pi img { width: 20px; height: 20px; }
+.pitem .pt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pitem .pe { width: 96px; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pitem .ps { width: 84px; text-align: right; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .12s; }
+.pitem.sel .ps { opacity: 1; }
+.pitem .cur { font-size: 11px; color: var(--sub); border: 1px solid var(--line-2); border-radius: 5px; padding: 1px 5px; margin-left: 6px; }
+.pempty { padding: 40px 0; text-align: center; color: var(--muted); }
+.pbar { height: 44px; display: flex; align-items: center; gap: 4px; padding: 0 10px 0 18px; border-top: 1px solid var(--line);
+  background: rgba(255,255,255,0.02); font-size: 12px; color: var(--muted); }
+.pbar .note { flex: 1; }
+.pbar .note.warn { color: var(--amber); }
+
+/* 설정 */
+.settings { display: flex; height: 520px; }
+.nav { width: 148px; padding: 14px 8px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; background: rgba(0,0,0,0.15); }
+.nav button { height: 34px; border-radius: var(--r-s); text-align: left; padding: 0 12px; color: var(--sub); font-weight: 600;
+  display: flex; align-items: center; gap: 10px; transition: background .15s, color .15s; }
+.nav button:hover { background: var(--s1); color: var(--text); }
+.nav button.on { background: var(--s2); color: var(--text); }
+.nav .foot { margin-top: auto; padding: 0 12px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.pane { flex: 1; padding: 10px 22px; overflow-y: auto; position: relative; }
+.phead { height: 48px; display: flex; align-items: center; justify-content: space-between; margin: 4px -8px 4px 0; }
+.phead h3 { font-size: 16px; font-weight: 700; color: var(--text); letter-spacing: -0.02em; }
+.pane .close { position: absolute; right: 12px; top: 10px; }
+.srow { min-height: 58px; display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--line); }
+.srow:last-of-type { border-bottom: 0; }
+.srow .st { flex: 1; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.srow .st b { display: block; font-weight: 600; font-size: 14px; }
+.srow .st span { display: block; font-size: 12px; color: var(--muted); margin-top: 1px; line-height: 1.4; }
+.srow .st span.path { cursor: pointer; } .srow .st span.path:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.srow.sub-row { min-height: 48px; padding-left: 16px; }
+.srow.sub-row .st b { font-weight: 500; color: var(--sub); font-size: 13px; }
+.srow.dis { opacity: .4; pointer-events: none; }
+.ctl { width: 176px; display: flex; justify-content: flex-end; flex: none; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 176px; padding: 3px; gap: 2px; border-radius: 9px;
+  background: rgba(0,0,0,0.3); border: 1px solid var(--line); }
+.seg button { height: 26px; border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--muted); transition: all .15s; }
+.seg button:hover { color: var(--text); }
+.seg button.on { background: var(--s3); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
+select { width: 176px; height: 32px; border-radius: var(--r-s); padding: 0 32px 0 12px; appearance: none; outline: 0;
+  background: var(--s1) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b8e95' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 11px center;
+  border: 1px solid var(--line); color: var(--text); font: 600 13px "Pretendard", "Malgun Gothic", sans-serif; cursor: pointer; }
+select:hover { border-color: var(--line-2); }
+select option { background: #1e1e22; color: #fff; }
+.btn { width: 176px; height: 32px; border-radius: var(--r-s); border: 1px solid var(--line); background: var(--s1); font-size: 13px; font-weight: 600; }
+.btn:hover { background: var(--s2); border-color: var(--line-2); }
+.switch { width: 40px; height: 24px; border-radius: 12px; background: rgba(255,255,255,0.18); position: relative; transition: background .2s var(--ease);
+  box-shadow: inset 0 0 0 1px var(--line-2); }
+.switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #cfd1d5;
+  transition: transform .25s var(--spring), background .2s; box-shadow: 0 1px 3px rgba(0,0,0,.5); }
+.switch.on { background: #f4f4f5; box-shadow: none; }
+.switch.on::after { transform: translateX(16px); background: #0f0f11; }
+.range { width: 176px; display: flex; align-items: center; gap: 10px; }
+.range input { flex: 1; appearance: none; height: 4px; border-radius: 2px; background: var(--s3); outline: 0; }
+.range input::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.6); cursor: pointer; }
+.range span { width: 40px; text-align: right; font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
+.hk { width: 176px; height: 34px; border-radius: var(--r-s); border: 1px solid var(--line); background: var(--s1);
+  display: flex; align-items: center; justify-content: space-between; padding: 0 6px 0 7px; cursor: pointer; transition: border-color .15s, background .15s; }
+.hk:hover { border-color: var(--line-2); }
+.hk.cap { border-color: rgba(255,255,255,0.5); background: var(--s2); }
+.hk.bad { border-color: rgba(255,181,71,.55); }
+.hk .keys kbd { height: 22px; }
+.hk .none { color: var(--dim); font-size: 13px; padding-left: 4px; }
+.hk .hint { font-size: 12px; color: var(--muted); padding-right: 4px; }
+.hk .wait { font-size: 13px; color: var(--text); padding-left: 4px; }
+.note-line { font-size: 12px; color: var(--muted); padding: 14px 0 0; line-height: 1.7; }
+.note-line.warn { color: var(--amber); padding-top: 6px; }
+
+/* 툴팁 */
+[data-tip] { position: relative; }
+[data-tip]:hover::after { content: attr(data-tip); position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+  white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--text); background: #232327; border: 1px solid var(--line-2);
+  padding: 5px 8px; border-radius: 6px; z-index: 30; pointer-events: none; box-shadow: 0 6px 16px rgba(0,0,0,.4);
+  animation: tip .15s .35s both; }
+@keyframes tip { from { opacity: 0; transform: translate(-50%, -2px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.controls [data-tip]:hover::after { top: auto; bottom: calc(100% + 8px); }
+</style>
+</head>
+<body>
+<div class="glow"></div>
+<div id="app">
+  <header>
+    <div class="brand"><div class="mark"><svg class="cat" viewBox="0 0 64 64"><path d="M7 33 9 4l19 13M57 33 55 4 36 17" class="ear"/><ellipse cx="32" cy="36" rx="28" ry="24" class="head"/><ellipse cx="21.5" cy="35.5" rx="4.2" ry="5.5" class="eye"/><ellipse cx="42.5" cy="35.5" rx="4.2" ry="5.5" class="eye"/><path d="M29.5 44h5L32 47z" class="eye"/></svg></div>miyaRec</div>
+    <div class="spacer"></div>
+    <button class="icon-btn" id="openSettings" data-tip="설정"><svg class="ico" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
+  </header>
+
+  <div class="updband" id="updband" hidden>
+    <svg class="ico s" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 4-4 4 4M12 8v8"/></svg><div class="ut"><b id="updTitle"></b><span id="updNotes"></span></div>
+    <button class="later" id="updLater">나중에</button><button class="go" id="updGo">지금 업데이트</button>
+  </div>
+  <section class="card" id="capture">
+    <div class="targets" role="tablist">
+      <button class="tab" data-mode="monitor"><div class="pv"><img alt=""><span class="ph"></span><b class="live"><i></i>REC</b></div><div class="tl"><svg class="ico xs" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>전체 화면</div></button>
+      <button class="tab" data-mode="region"><div class="pv"><img alt=""><span class="ph">영역 지정</span><b class="live"><i></i>REC</b></div><div class="tl"><svg class="ico xs" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>영역</div></button>
+      <button class="tab" data-mode="window"><div class="pv"><img alt=""><span class="ph">창 고르기</span><b class="live"><i></i>REC</b></div><div class="tl"><svg class="ico xs" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>창</div></button>
+    </div>
+    <div class="sub" id="sub"></div>
+    <div class="stage">
+      <div class="left">
+        <div class="pill" id="pill"><i></i><span>준비됨</span></div>
+        <div class="big"><div class="headline" id="headline">&nbsp;</div><div class="timer" id="timer" hidden>00:00:00</div></div>
+        <button class="spec" id="spec" data-tip="비디오 설정 열기"><span id="specText">…</span><svg class="ico xs chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+      </div>
+      <div class="controls">
+        <button class="round" id="pauseBtn" data-tip="일시정지"><svg class="ico" viewBox="0 0 24 24" id="pauseIco"><path d="M9 5v14M15 5v14" stroke-width="2.4"/></svg></button>
+        <button class="round" id="shotBtn" data-tip="화면 캡처"><svg class="ico" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3.2"/></svg></button>
+        <button class="rec-btn" id="recBtn" data-tip="녹화 시작"><div class="dot"></div></button>
+      </div>
+    </div>
+    <div class="chips" id="chips">
+      <button class="chip" data-key="sys_audio"><span class="ci"></span><span>시스템 소리</span><svg class="ico xs lk" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><i class="lvl"></i></button>
+      <button class="chip" data-key="mic_audio"><span class="ci"></span><span>마이크</span><svg class="ico xs lk" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><i class="lvl"></i></button>
+      <button class="chip" data-key="cursor"><span class="ci"></span><span>커서</span><svg class="ico xs lk" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><i class="lvl"></i></button>
+    </div>
+  </section>
+
+  <div class="sec"><h2>최근 파일</h2><div class="spacer"></div>
+    <button class="link" id="openFolder"><svg class="ico xs" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>폴더 열기</button>
+  </div>
+  <div class="list" id="recent"></div>
+
+  <div class="warnband" id="warnband" hidden>
+    <svg class="ico xs" viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></svg>
+    <span id="warnText"></span><button id="fixKeys">바꾸기</button>
+  </div>
+  <footer class="actionbar">
+    <div class="status" id="status"></div>
+    <div id="actions" style="display:flex;align-items:center"></div>
+  </footer>
+</div>
+
+<!-- 창 선택 -->
+<div class="scrim" id="pickScrim">
+  <div class="sheet" role="dialog" aria-label="창 선택">
+    <div class="search"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" placeholder="녹화할 창 찾기 — 창 이름이나 프로그램" autocomplete="off" spellcheck="false"></div>
+    <div class="plist" id="plist"></div>
+    <div class="pbar"><span class="note" id="pnote"></span>
+      <span class="act primary" id="pChoose">선택 <span class="keys"><kbd>↵</kbd></span></span><span class="vsep"></span>
+      <span class="act" id="pClose">닫기 <span class="keys"><kbd>Esc</kbd></span></span></div>
+  </div>
+</div>
+
+<!-- 설정 -->
+<div class="scrim" id="setScrim">
+  <div class="sheet" role="dialog" aria-label="설정">
+    <div class="settings">
+      <nav class="nav" id="nav">
+        <button data-page="general"><svg class="ico s" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>일반</button>
+        <button data-page="video"><svg class="ico s" viewBox="0 0 24 24"><rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="m15.5 10 6-3v10l-6-3"/></svg>비디오</button>
+        <button data-page="audio"><svg class="ico s" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>오디오</button>
+        <button data-page="keys"><svg class="ico s" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg>단축키</button>
+        <div class="foot">바꾸면 바로 저장돼요</div>
+      </nav>
+      <div class="pane" id="pane"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============================================================ 공통
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let api = null, S = null, recentVer = -1, page = "general", mics = null, capturing = null;
+
+const IC = {
+  speaker: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+  speakerOff: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6M16 9l6 6"/>',
+  mic: '<rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M19 10.5v1a7 7 0 0 1-14 0v-1M12 18.5V22"/>',
+  micOff: '<path d="M15 9.3V5.5a3 3 0 0 0-5.7-1.3M9 9v2.5a3 3 0 0 0 5.1 2.1M19 10.5v1a7 7 0 0 1-1.2 3.9M5 10.5v1a7 7 0 0 0 11.3 5.5M12 18.5V22M3 3l18 18"/>',
+  cursor: '<path d="M4.04 4.69a.5.5 0 0 1 .65-.65l16 6.5a.5.5 0 0 1-.06.95l-6.13 1.58a2 2 0 0 0-1.44 1.43l-1.58 6.13a.5.5 0 0 1-.95.06z"/>',
+  cursorOff: '<path d="M4.04 4.69a.5.5 0 0 1 .65-.65l16 6.5a.5.5 0 0 1-.06.95l-6.13 1.58a2 2 0 0 0-1.44 1.43l-1.58 6.13a.5.5 0 0 1-.95.06z"/><path d="M3 3l18 18"/>',
+  play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/>',
+  pause: '<path d="M9 5v14M15 5v14" stroke-width="2.4"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+};
+const svg = (name, cls = "ico s") => `<svg class="${cls}" viewBox="0 0 24 24">${IC[name]}</svg>`;
+const keyLabel = k => ({ Shift: "⇧", Ctrl: "Ctrl", Alt: "Alt", Win: "Win", Prior: "PgUp", Next: "PgDn", Scroll_Lock: "ScrLk", space: "Space" }[k] || k);
+const keycaps = hk => {
+  if (!hk) return "";
+  const bad = S && S.hk_failed && S.hk_failed.includes(hk);
+  return `<span class="keys ${bad ? "bad" : ""}" ${bad ? 'data-tip="다른 프로그램이 이 키를 쓰고 있어요"' : ""}>` +
+    hk.split("+").map(k => `<kbd>${esc(keyLabel(k))}</kbd>`).join("") + "</span>";
+};
+
+window.addEventListener("pywebviewready", async () => {
+  api = window.pywebview.api;
+  bind();
+  await tick();
+  setInterval(tick, 200);
+  new ResizeObserver(fit).observe($("#app"));
+  fit();
+});
+
+function fit() { api && api.fit(Math.ceil($("#app").getBoundingClientRect().height)); }
+
+// ============================================================ 상태 갱신
+async function tick() {
+  try { S = await api.poll(); } catch (e) { return; }
+  const st = S.state, busy = st !== "idle";
+  document.body.className = [st, busy ? "busy" : "", S.starting || S.counting ? "starting" : ""].join(" ");
+  // 대상 탭
+  $$(".tab").forEach(t => { t.classList.toggle("on", t.dataset.mode === S.mode);
+    if (busy && t.dataset.mode !== S.mode) t.dataset.tip = "녹화 중엔 바꿀 수 없어요"; else delete t.dataset.tip; });
+  renderSub();
+  // 무대
+  const pill = $("#pill");
+  const P = { idle: ["", "준비됨"], recording: ["rec", "녹화 중"], paused: ["paused", "일시정지"], saving: ["saving", "저장하는 중…"] }[st];
+  pill.className = "pill " + P[0];
+  pill.lastChild.textContent = S.starting ? "시작하는 중…" : S.counting ? "곧 시작해요…" : (st === "idle" && !S.probed ? "장치 확인 중…" : P[1]);
+  $("#headline").hidden = busy; $("#timer").hidden = !busy;
+  if (!busy) $("#headline").textContent = S.window_missing ? "창을 찾을 수 없어요" : S.headline;
+  else $("#timer").textContent = S.elapsed;
+  const spec = [S.res, S.fps + "fps", S.quality + " 화질"].filter(Boolean);
+  $("#specText").innerHTML = spec.map(esc).join('<span class="sep"> · </span>') +
+    (S.size ? `<span class="sep"> · </span><span class="size">${esc(S.size)}</span>` : "");
+  // 버튼
+  const hk = S.cfg;
+  $("#recBtn").dataset.tip = (busy ? "녹화 정지" : "녹화 시작") + (hk.hk_record ? "  " + hk.hk_record : "");
+  $("#pauseBtn").disabled = !(st === "recording" || st === "paused");
+  $("#pauseBtn").dataset.tip = st === "paused" ? "이어서 녹화" : "일시정지";
+  $("#pauseIco").innerHTML = st === "paused" ? IC.play : IC.pause;
+  $("#shotBtn").dataset.tip = "화면 캡처" + (hk.hk_shot ? "  " + hk.hk_shot : "");
+  // 칩
+  const icons = { sys_audio: ["speaker", "speakerOff"], mic_audio: ["mic", "micOff"], cursor: ["cursor", "cursorOff"] };
+  $$(".chip").forEach(c => {
+    const k = c.dataset.key, on = !!S.cfg[k], lv = S.levels[k] || 0;
+    c.className = "chip " + (on ? "on" : "off") + (lv > 0.02 ? " live" : "");
+    c.firstChild.innerHTML = svg(icons[k][on ? 0 : 1]);
+    c.lastChild.style.width = (busy && on ? Math.min(100, lv * 100) : 0) + "%";
+  });
+  renderActions();
+  const sEl = $("#status");
+  if (S.notice) { sEl.className = "status " + S.notice.kind; sEl.textContent = S.notice.text; }
+  else { sEl.className = "status"; sEl.textContent = busy
+      ? [S.rec_file && S.rec_file.replace(/^(miyaRec|MyRec) /, "").replace(/^\d{4}-\d{2}-\d{2} /, "오늘 "),
+         S.free && `남은 공간 ${S.free}`].filter(Boolean).join("  ·  ")
+      : `저장 위치  ${shortPath(S.cfg.out_dir)}`; }
+  renderUpdate();
+  if (S.preview_ver !== previewVer) { previewVer = S.preview_ver; renderPreviews(); }
+  if (S.recent_ver !== recentVer || st !== lastState) { recentVer = S.recent_ver; lastState = st; renderRecent(); }
+  if ($("#setScrim").classList.contains("open")) liveSettings();
+}
+
+function shortPath(p) {
+  if (!p) return ""; const parts = p.split("\\"); return parts.length > 3 ? parts[0] + "\\…\\" + parts.slice(-2).join("\\") : p;
+}
+
+let lastSubKey = "", lastState = "", previewVer = -1, updHidden = "", updating = false;
+function renderUpdate() {
+  const u = S.update, band = $("#updband");
+  const show = !!u && u.version !== updHidden;
+  if (band.hidden === !show) return;
+  band.hidden = !show;
+  if (show) { $("#updTitle").textContent = `새 버전 ${u.version}이 나왔어요`; $("#updNotes").textContent = u.notes || ""; }
+}
+async function doUpdate() {
+  if (updating) return;
+  const r = await api.apply_update();
+  if (r === "busy") { $("#updTitle").textContent = "녹화를 멈춘 뒤 업데이트할 수 있어요"; return; }
+  if (r === "ok") { updating = true; $("#updTitle").textContent = "업데이트하는 중… 곧 다시 열려요"; $("#updGo").disabled = true; }
+}
+async function renderPreviews() {
+  const pv = await api.previews();
+  $$(".tab").forEach(t => {
+    const m = t.dataset.mode, img = $("img", t), uri = pv[m] || "";
+    if (img.getAttribute("src") !== uri) { if (uri) img.src = uri; else img.removeAttribute("src"); }
+    if (m === "window" && S.window && !uri) $(".ph", t).textContent = S.window_missing ? "창을 찾을 수 없어요" : "최소화된 창";
+    if (m === "window" && !S.window) $(".ph", t).textContent = "창 고르기";
+  });
+}
+function renderSub() {
+  const busy = S.state !== "idle";
+  const key = JSON.stringify([busy, S.mode, S.mon_idx, S.monitors, S.region, S.window, S.res, S.window_missing]);
+  if (key === lastSubKey) return; lastSubKey = key;
+  const el = $("#sub");
+  if (busy) {
+    const what = { monitor: `모니터 ${S.mon_idx + 1}`, region: "지정한 영역", window: "선택한 창" }[S.mode];
+    el.innerHTML = `${svg("lock", "ico xs")}<span class="text">${what} 녹화 중 · 대상과 소리는 멈춘 뒤 바꿀 수 있어요</span>`;
+    return;
+  }
+  if (S.mode === "monitor") {
+    if (S.monitors > 1) {
+      el.innerHTML = `<span class="lbl">모니터</span>` + Array.from({ length: S.monitors }, (_, i) =>
+        `<button class="mchip ${i === S.mon_idx ? "on" : ""}" data-mon="${i}" data-tip="모니터 ${i + 1} · ${esc(S.mon_res[i])}">${i + 1}</button>`).join("");
+    } else el.innerHTML = `<span class="text">주 모니터</span>`;
+  } else if (S.mode === "region") {
+    const [x, y, w, h] = S.region;
+    el.innerHTML = `<span class="text">${w}×${h} · 위치 ${x}, ${y}</span><span class="spacer"></span><button class="ghost" id="reRegion">다시 선택</button>`;
+  } else {
+    const w = S.window;
+    el.innerHTML = (S.window_missing ? `<span class="text warn">창이 닫혔어요 · 다른 창을 골라 주세요</span>`
+      : `<span class="text">${esc(w.title)} <span style="color:var(--dim)">· ${esc(w.exe.replace(".exe", ""))}</span></span>`) +
+      `<span class="spacer"></span><button class="ghost" id="reWindow">창 바꾸기</button>`;
+  }
+}
+
+function renderActions() {
+  const st = S.state, c = S.cfg, busy = st === "recording" || st === "paused";
+  const items = busy
+    ? [["toggle", "정지", c.hk_record, true], ["pause", st === "paused" ? "재개" : "일시정지", c.hk_pause], ["shot", "캡처", c.hk_shot]]
+    : [["toggle", "녹화 시작", c.hk_record, true], ["shot", "캡처", c.hk_shot]];
+  const key = JSON.stringify([items, st, S.hk_failed]);
+  const box = $("#actions");
+  const wb = $("#warnband");
+  wb.hidden = !S.hk_failed.length;
+  if (S.hk_failed.length) $("#warnText").textContent = `단축키 ${S.hk_failed.join(", ")}을(를) 다른 프로그램이 쓰고 있어서 동작하지 않아요`;
+  if (box.dataset.key === key) return; box.dataset.key = key;
+  box.innerHTML = items.map(([a, label, hk, primary], i) =>
+    (i ? '<span class="vsep"></span>' : "") +
+    `<button class="act ${primary ? "primary" : ""}" data-act="${a}">${label} ${keycaps(hk)}</button>`).join("");
+}
+
+async function renderRecent() {
+  const r = await api.recent();
+  const box = $("#recent");
+  if (!r.items.length) {
+    box.innerHTML = S.state !== "idle"
+      ? `<div class="empty quiet"><b>녹화를 멈추면 여기에 나타나요</b></div>`
+      : `<div class="empty"><b>아직 녹화한 게 없어요</b><span>빨간 버튼이나 ${esc(S.cfg.hk_record || "단축키")}로 시작하세요</span></div>`;
+    return;
+  }
+  box.innerHTML = r.items.map((it, i) => `
+    <div class="row ${it.new ? "new" : ""}" data-i="${i}" title="${esc(it.path)}">
+      <div class="thumb" style="${it.thumb ? `background-image:url(${it.thumb})` : ""}">${it.kind === "video" ? `<span class="badge">${svg("play", "ico xs")}</span>` : ""}</div>
+      <div class="t"><b>${esc(it.title)}${it.new ? '<span class="tag">저장됨</span>' : ""}</b></div>
+      <div class="meta">${[it.dur, it.size].filter(Boolean).map(esc).join(" · ")}</div>
+      <div class="acts">
+        <button class="icon-btn" data-open="${i}" data-tip="열기">${svg(it.kind === "video" ? "play" : "folder", "ico xs")}</button>
+        <button class="icon-btn" data-reveal="${i}" data-tip="폴더에서 보기">${svg("folder", "ico xs")}</button>
+      </div>
+    </div>`).join("");
+  if (r.items.some(it => it.kind === "shot")) $$('[data-open]', box).forEach((b, i) => {
+    if (r.items[i].kind === "shot") b.innerHTML = '<svg class="ico xs" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>';
+  });
+  box._items = r.items;
+  if (r.items.some(it => it.new)) setTimeout(() => { recentVer = -1; }, 4100);
+}
+
+// ============================================================ 이벤트
+function bind() {
+  $$(".tab").forEach(t => t.onclick = async () => {
+    if (S && S.state !== "idle") return;
+    const r = await api.set_mode(t.dataset.mode);
+    if (r === "pick") t.dataset.mode === "region" ? api.select_region() : openPicker();
+    tick();
+  });
+  $("#sub").onclick = e => {
+    const m = e.target.closest("[data-mon]"); if (m) { api.pick_monitor(+m.dataset.mon); tick(); }
+    if (e.target.closest("#reRegion")) api.select_region();
+    if (e.target.closest("#reWindow")) openPicker();
+  };
+  $("#recBtn").onclick = () => { api.toggle_record(); setTimeout(tick, 60); };
+  $("#pauseBtn").onclick = () => { api.pause(); setTimeout(tick, 60); };
+  $("#shotBtn").onclick = () => api.screenshot();
+  $("#spec").onclick = () => openSettings("video");
+  $("#openSettings").onclick = () => openSettings("general");
+  $("#openFolder").onclick = () => api.open_folder();
+  $("#fixKeys").onclick = () => openSettings("keys");
+  $("#updGo").onclick = doUpdate;
+  $("#updLater").onclick = () => { updHidden = S.update && S.update.version; renderUpdate(); };
+  $$(".chip").forEach(c => c.onclick = () => { api.set_cfg(c.dataset.key, !S.cfg[c.dataset.key]); setTimeout(tick, 30); });
+  $("#actions").onclick = e => {
+    const a = e.target.closest("[data-act]"); if (!a) return;
+    ({ toggle: () => api.toggle_record(), pause: () => api.pause(), shot: () => api.screenshot() })[a.dataset.act]();
+    setTimeout(tick, 60);
+  };
+  $("#recent").onclick = e => {
+    const items = $("#recent")._items || [];
+    const o = e.target.closest("[data-open]"), r = e.target.closest("[data-reveal]");
+    if (o) api.open_path(items[+o.dataset.open].path);
+    if (r) api.reveal(items[+r.dataset.reveal].path);
+  };
+  $("#recent").ondblclick = e => { const row = e.target.closest(".row"); if (row) api.open_path($("#recent")._items[+row.dataset.i].path); };
+  // 모달
+  $("#pickScrim").onclick = e => { if (e.target.id === "pickScrim") closeModal(); };
+  $("#setScrim").onclick = e => { if (e.target.id === "setScrim") closeModal(); };
+  $("#pClose").onclick = closeModal;
+  $("#pChoose").onclick = () => choose(pick.sel);
+  $("#q").oninput = () => { pick.sel = 0; renderPick(); };
+  $("#nav").onclick = e => { const b = e.target.closest("[data-page]"); if (b) { page = b.dataset.page; renderSettings(); } };
+  document.addEventListener("keydown", onKey, true);
+}
+
+function onKey(e) {
+  if (capturing) return captureKey(e);
+  const pickOpen = $("#pickScrim").classList.contains("open"), setOpen = $("#setScrim").classList.contains("open");
+  if (e.key === "Escape" && (pickOpen || setOpen)) { e.preventDefault(); closeModal(); return; }
+  if (pickOpen) {
+    const n = pick.shown.length;
+    if (e.key === "ArrowDown") { pick.sel = Math.min(n - 1, pick.sel + 1); renderPick(true); e.preventDefault(); }
+    if (e.key === "ArrowUp") { pick.sel = Math.max(0, pick.sel - 1); renderPick(true); e.preventDefault(); }
+    if (e.key === "Enter") { choose(pick.sel); e.preventDefault(); }
+  }
+}
+
+function closeModal() {
+  $$(".scrim").forEach(s => s.classList.remove("open"));
+  if (capturing) stopCapture(true);
+}
+
+// ============================================================ 창 선택 (팔레트)
+const pick = { items: [], shown: [], sel: 0, current: null };
+async function openPicker() {
+  if (S && S.state !== "idle") return;
+  $("#plist").innerHTML = `<div class="pempty">창 목록을 불러오는 중…</div>`;
+  $("#q").value = ""; $("#pickScrim").classList.add("open");
+  setTimeout(() => $("#q").focus(), 30);
+  const r = await api.windows();
+  pick.items = r.items; pick.current = r.current; pick.sel = 0;
+  $("#pnote").className = "note" + (r.has_wgc ? "" : " warn");
+  $("#pnote").textContent = r.has_wgc ? `창 ${r.items.length}개 · 가려지거나 옮겨도 그 창만 녹화돼요` : "ffmpeg 8 미만이라 GDI 방식 (게임·브라우저는 검게 나올 수 있음)";
+  renderPick();
+}
+function renderPick(keepScroll) {
+  const q = $("#q").value.trim().toLowerCase();
+  pick.shown = pick.items.filter(w => !q || w.full.toLowerCase().includes(q) || w.exe.toLowerCase().includes(q));
+  const box = $("#plist");
+  if (!pick.shown.length) { box.innerHTML = `<div class="pempty">‘${esc(q)}’에 맞는 창이 없어요</div>`; return; }
+  box.innerHTML = `<div class="pgroup">열린 창</div>` + pick.shown.map((w, i) => `
+    <div class="pitem ${i === pick.sel ? "sel" : ""}" data-i="${i}">
+      <div class="pi">${w.icon ? `<img src="${w.icon}">` : '<svg class="ico xs" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>'}</div>
+      <div class="pt">${esc(w.title)}${w.hwnd === pick.current ? '<span class="cur">지금 대상</span>' : ""}</div>
+      <div class="pe">${esc(w.exe)}</div><div class="ps">${esc(w.size)}</div>
+    </div>`).join("");
+  $$(".pitem", box).forEach(el => {
+    el.onmouseenter = () => { pick.sel = +el.dataset.i; $$(".pitem", box).forEach(x => x.classList.toggle("sel", x === el)); };
+    el.onclick = () => choose(+el.dataset.i);
+  });
+  const sel = $(".pitem.sel", box);
+  if (keepScroll && sel) { const t = sel.offsetTop, b = t + sel.offsetHeight;
+    if (t < box.scrollTop + 32) box.scrollTop = t - 32; else if (b > box.scrollTop + box.clientHeight) box.scrollTop = b - box.clientHeight + 8; }
+}
+async function choose(i) {
+  const w = pick.shown[i]; if (!w) return;
+  closeModal(); await api.choose_window(w.hwnd); tick();
+}
+
+// ============================================================ 설정
+const COUNTDOWN = [["끔", 0], ["3초", 3], ["5초", 5], ["10초", 10]];
+const LIMIT = [["끔", 0], ["10분", 10], ["30분", 30], ["1시간", 60], ["2시간", 120]];
+async function openSettings(p) {
+  if (p) page = p;
+  if (!mics) mics = await api.mics();
+  renderSettings();
+  $("#setScrim").classList.add("open");
+}
+const row = (title, desc, ctl, cls = "") => `<div class="srow ${cls}"><div class="st"><b>${title}</b>${desc != null ? `<span>${desc}</span>` : ""}</div><div class="ctl">${ctl}</div></div>`;
+const seg = (key, opts, cur) => `<div class="seg" data-seg="${key}">${opts.map(([l, v]) => `<button data-v="${esc(v)}" class="${String(v) === String(cur) ? "on" : ""}">${l}</button>`).join("")}</div>`;
+const sel = (key, opts, cur) => `<select data-sel="${key}">${opts.map(([l, v]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+const sw = key => `<button class="switch ${S.cfg[key] ? "on" : ""}" data-sw="${key}" role="switch" aria-checked="${!!S.cfg[key]}"></button>`;
+const range = key => `<div class="range"><input type="range" min="0" max="100" step="5" value="${S.cfg[key]}" data-range="${key}"><span>${S.cfg[key]}%</span></div>`;
+
+function renderSettings() {
+  $$("#nav [data-page]").forEach(b => b.classList.toggle("on", b.dataset.page === page));
+  const c = S.cfg; let h = "";
+  if (page === "general") {
+    h = row("저장 폴더", `<span class="path" data-act="openDir">${esc(shortPath(c.out_dir))}</span>`, `<button class="btn" data-act="browse">변경…</button>`)
+      + row("카운트다운", "녹화 시작 전에 기다릴 시간", seg("countdown", COUNTDOWN, c.countdown))
+      + row("자동 정지", "정한 시간이 지나면 녹화를 멈춰요", sel("time_limit_min", LIMIT, c.time_limit_min))
+      + row("miyaRec 창 숨기기", "녹화 영상에 이 창이 찍히지 않아요", sw("exclude_self"))
+      + row("효과음", "시작·정지·캡처할 때 짧은 소리", sw("beep"))
+      + row("녹화 후 바로 재생", "저장이 끝나면 영상을 열어요", sw("open_after"))
+      + row(`버전 ${esc(S.version)}`,
+            S.frozen ? "miyaRec 화면 녹화" : !S.installed ? "작업 폴더에서 실행 중이라 업데이트 알림은 설치본에서만 떠요"
+              : S.update ? `<span style="color:var(--green)">새 버전 ${esc(S.update.version)}이 있어요</span>` : "최신 버전이에요",
+            !S.installed ? "" : S.update ? `<button class="btn" data-act="update">지금 업데이트</button>`
+              : `<button class="btn" data-act="checkUpdate">업데이트 확인</button>`);
+  } else if (page === "video") {
+    h = row("프레임", "초당 프레임 수", seg("fps", [["24", 24], ["30", 30], ["60", 60], ["120", 120]], c.fps))
+      + row("화질", "높을수록 선명하고 파일이 커져요", seg("quality", [["낮음", "낮음"], ["보통", "보통"], ["높음", "높음"]], c.quality))
+      + row("인코더", `<span id="encDesc">${esc(S.enc_desc)}</span>`, sel("encoder", [["자동", "자동"], ["NVIDIA", "NVIDIA"], ["AMD", "AMD"], ["Intel", "Intel"], ["CPU", "CPU"]], c.encoder))
+      + row("캡처 방식", "자동이면 가장 빠른 방식을 골라요", sel("capture", [["자동", "자동"], ["GPU", "GPU"], ["GDI (호환)", "GDI"]], c.capture));
+  } else if (page === "audio") {
+    h = row("시스템 소리", "게임·영상 등 PC에서 나는 소리", sw("sys_audio"))
+      + row("볼륨", null, range("sys_gain"), "sub-row" + (c.sys_audio ? "" : " dis"))
+      + row("마이크", "내 목소리를 함께 녹음해요", sw("mic_audio"))
+      + row("볼륨", null, range("mic_gain"), "sub-row" + (c.mic_audio ? "" : " dis"))
+      + row("마이크 장치", "녹음에 쓸 마이크", sel("mic_id", mics.items.map(m => [m.name, m.id]), mics.current), "sub-row" + (c.mic_audio ? "" : " dis"));
+  } else {
+    h = [["녹화 시작 / 정지", "hk_record"], ["일시정지 / 재개", "hk_pause"], ["화면 캡처", "hk_shot"]].map(([t, k]) =>
+      row(t, S.hk_failed.includes(c[k]) ? '<span style="color:var(--amber)">다른 프로그램이 쓰는 중</span>' : null, `<div class="hk ${S.hk_failed.includes(c[k]) ? "bad" : ""}" data-hk="${k}">${c[k] ? keycaps(c[k]) : '<span class="none">없음</span>'}<span class="hint">바꾸기</span></div>`)).join("")
+      + `<div class="note-line">칸을 누른 뒤 새 키를 누르세요 · <kbd>⌫</kbd> 지우기 · <kbd>Esc</kbd> 취소</div>`
+      + `<div class="note-line warn" id="hkWarn">${S.hk_failed.length ? "다른 프로그램이 이미 쓰는 키: " + S.hk_failed.map(esc).join(", ") : ""}</div>`;
+  }
+  const titles = { general: "일반", video: "비디오", audio: "오디오", keys: "단축키" };
+  $("#pane").innerHTML = `<div class="phead"><h3>${titles[page]}</h3><button class="icon-btn" data-act="close" data-tip="닫기 (Esc)">${svg("x")}</button></div>` + h;
+  wireSettings();
+}
+function liveSettings() {
+  const d = $("#encDesc"); if (d && d.textContent !== S.enc_desc) d.textContent = S.enc_desc;
+  const w = $("#hkWarn"); if (w) w.textContent = S.hk_failed.length ? "다른 프로그램이 이미 쓰는 키: " + S.hk_failed.join(", ") : "";
+}
+async function setCfg(k, v) { await api.set_cfg(k, v); S = await api.poll(); renderSettings(); tick(); }
+function wireSettings() {
+  const p = $("#pane");
+  $$("[data-seg]", p).forEach(g => g.onclick = e => { const b = e.target.closest("button"); if (!b) return;
+    const k = g.dataset.seg; setCfg(k, ["countdown", "fps"].includes(k) ? +b.dataset.v : b.dataset.v); });
+  $$("[data-sel]", p).forEach(s => s.onchange = () => { const k = s.dataset.sel;
+    if (k === "mic_id") { mics.current = s.value; api.set_cfg(k, s.value); } else setCfg(k, k === "time_limit_min" ? +s.value : s.value); });
+  $$("[data-sw]", p).forEach(b => b.onclick = () => setCfg(b.dataset.sw, !S.cfg[b.dataset.sw]));
+  $$("[data-range]", p).forEach(r => { r.oninput = () => r.nextElementSibling.textContent = r.value + "%";
+    r.onchange = () => setCfg(r.dataset.range, +r.value); });
+  $$("[data-hk]", p).forEach(f => f.onclick = () => startCapture(f));
+  p.onclick = async e => { const a = e.target.closest("[data-act]"); if (!a) return;
+    if (a.dataset.act === "close") closeModal();
+    if (a.dataset.act === "browse") { await api.browse_dir(); S = await api.poll(); renderSettings(); recentVer = -1; }
+    if (a.dataset.act === "openDir") api.open_folder();
+    if (a.dataset.act === "update") { closeModal(); updHidden = ""; doUpdate(); }
+    if (a.dataset.act === "checkUpdate") { a.textContent = "확인하는 중…"; await api.check_update(); S = await api.poll(); renderSettings(); } };
+}
+
+// 단축키 입력
+function startCapture(f) {
+  if (capturing) stopCapture(true);
+  capturing = f; f.classList.add("cap");
+  f.innerHTML = `<span class="wait">새 키를 누르세요…</span><span class="hint">Esc 취소</span>`;
+  api.suspend_hotkeys(true);
+}
+function stopCapture(cancel) {
+  const f = capturing; capturing = null; if (!f) return;
+  api.suspend_hotkeys(false);
+  if (cancel) renderSettings();
+}
+const CODE = { Pause: "Pause", ScrollLock: "Scroll_Lock", Insert: "Insert", Delete: "Delete", Home: "Home", End: "End", PageUp: "Prior", PageDown: "Next", Space: "space" };
+async function captureKey(e) {
+  e.preventDefault(); e.stopPropagation();
+  if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
+  const f = capturing, k = f.dataset.hk;
+  if (e.key === "Escape") return stopCapture(true);
+  let key = null;
+  if ((e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.altKey && !e.shiftKey) key = "";
+  else if (/^F\d{1,2}$/.test(e.code)) key = e.code;
+  else if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
+  else if (/^Digit\d$/.test(e.code)) key = e.code.slice(5);
+  else if (CODE[e.code]) key = CODE[e.code];
+  if (key === null) return;
+  const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+  const hk = key === "" ? "" : [...mods, key].join("+");
+  stopCapture(false);
+  await api.set_hotkey(k, hk);
+  S = await api.poll(); renderSettings(); tick();
+}
+</script>
+</body>
+</html>

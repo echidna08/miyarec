@@ -1,0 +1,11 @@
+build/
+release/
+*.log
+logs/*
+!logs/miyarec.ico
+!logs/myrec.ico
+settings.json
+__pycache__/
+*.pyc
+.myrec_tmp_*/
+ffmpeg.exe
